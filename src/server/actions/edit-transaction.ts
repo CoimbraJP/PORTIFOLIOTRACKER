@@ -64,7 +64,13 @@ export async function updateTransaction(raw: unknown): Promise<ActionResult> {
         throw new Error('Provento automático não pode ser editado — ele é refeito a cada sincronização.')
       }
       if (atual.transferGroupId) {
-        throw new Error('Transferência não pode ser editada. Apague e refaça.')
+        // Transferência e swap têm duas pernas amarradas. Editar uma só
+        // quebraria a conservação de valor entre as duas posições — na
+        // transferência o custo deixaria de bater, no swap o lucro realizado
+        // na venda não corresponderia mais ao custo do ativo recebido.
+        throw new Error(
+          'Lançamento com duas pernas (transferência ou swap) não pode ser editado. Apague e refaça.',
+        )
       }
       // Trocar o tipo não é corrigir, é substituir. Deixar passar produziria um
       // lançamento cujo histórico não corresponde ao que ele diz ser.
@@ -103,9 +109,10 @@ export async function updateTransaction(raw: unknown): Promise<ActionResult> {
  * dizendo que aquilo nunca deveria ter existido, e guardar um erro de digitação
  * não audita nada.
  *
- * Transferência sai INTEIRA. As duas pernas movem o mesmo custo entre
- * carteiras; apagar uma só faria custo aparecer ou sumir do nada, e o preço
- * médio das duas posições ficaria errado para sempre.
+ * Transferência e swap saem INTEIROS. As duas pernas de uma transferência
+ * movem o mesmo custo entre carteiras; as de um swap amarram a venda de um
+ * ativo à compra do outro. Apagar uma só faria custo aparecer ou sumir do
+ * nada, e o preço médio das duas posições ficaria errado para sempre.
  */
 export async function deleteTransaction(id: string): Promise<ActionResult> {
   const context = await requireTenant()

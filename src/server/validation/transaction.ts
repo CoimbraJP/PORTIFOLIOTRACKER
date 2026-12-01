@@ -26,6 +26,7 @@ const isoDate = z
 export const MANUAL_TYPES = [
   'BUY',
   'SELL',
+  'SWAP',
   'TRANSFER',
   'DIVIDEND',
   'JCP',
@@ -67,6 +68,32 @@ export const transferSchema = base.extend({
   fees: optionalDecimal.optional(),
 })
 
+/**
+ * Troca de um ativo por outro, dentro da mesma carteira.
+ *
+ * Pede DUAS quantidades e UM valor, nunca dois preços unitários: dois preços
+ * digitados não se multiplicam para o mesmo total, e a diferença viraria
+ * dinheiro inventado ou queimado na troca. Com um valor só, as duas pernas
+ * fecham por construção (ver `core/ledger/swap.ts`).
+ *
+ * A carteira é a mesma de propósito: swap acontece DENTRO da exchange. Quem
+ * precisa trocar e depois mover faz as duas coisas, que é o que aconteceu de
+ * verdade.
+ */
+export const swapSchema = base.extend({
+  type: z.literal('SWAP'),
+  /** Quanto saiu do ativo de origem. */
+  quantity: decimalString,
+  /** Código do ativo recebido. Pode não existir ainda na carteira. */
+  targetSymbol: z.string().trim().min(1, 'Informe o ativo recebido').max(40),
+  targetName: z.string().trim().max(80).optional(),
+  /** Quanto entrou do ativo recebido. */
+  targetQuantity: decimalString,
+  /** Valor de mercado da operação inteira. */
+  grossAmount: decimalString,
+  fees: optionalDecimal.optional(),
+})
+
 export const incomeSchema = base.extend({
   type: z.enum(['DIVIDEND', 'JCP', 'INCOME', 'RENT', 'INTEREST', 'STAKING']),
   /** Valor bruto recebido. */
@@ -89,6 +116,7 @@ export const valuationSchema = base.extend({
 
 export const transactionSchema = z.discriminatedUnion('type', [
   buyOrSellSchema,
+  swapSchema,
   transferSchema,
   incomeSchema,
   valuationSchema,
@@ -100,9 +128,10 @@ export type TransactionData = z.output<typeof transactionSchema>
 /**
  * Lançamento em edição.
  *
- * Só compra, venda e provento. Transferência tem duas pernas amarradas pelo
- * mesmo grupo — editar uma delas quebraria a conservação de custo entre as
- * carteiras, e o certo ali é apagar e refazer. Reavaliação vive em outra tabela.
+ * Só compra, venda e provento. Transferência e swap têm duas pernas amarradas
+ * pelo mesmo grupo — editar uma delas quebraria a conservação de valor entre
+ * as duas posições, e o certo ali é apagar e refazer. Reavaliação vive em
+ * outra tabela.
  *
  * O TIPO não é editável. Trocar uma compra por um dividendo não é corrigir um
  * lançamento, é apagar um e criar outro — e a interface deve dizer isso em vez

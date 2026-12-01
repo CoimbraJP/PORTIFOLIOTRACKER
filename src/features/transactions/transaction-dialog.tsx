@@ -14,6 +14,15 @@ export interface TransactionTarget {
   symbol: string
   name: string
   walletName: string
+  /**
+   * Quantidade atual, JÁ FORMATADA em pt-BR.
+   *
+   * Vem formatada de propósito: é ela que o botão "vender tudo" joga no campo,
+   * e o campo fala pt-BR — o schema desmonta `1.297,44` do mesmo jeito que
+   * desmonta o que a pessoa digita. Converter para cá e reconverter na volta
+   * seria dois lugares para errar o separador decimal.
+   */
+  quantity: string
   /** Modo da classe: define quais tipos fazem sentido. */
   valuationMode: 'QUANTITATIVE' | 'VALUATED' | 'ACCRUAL'
   supportsDividends: boolean
@@ -94,8 +103,14 @@ export function TransactionDialog({
           { type: 'VALUATION' as const, label: 'Novo saldo' },
         ]
       : []),
+    // Swap e staking só onde o ativo troca direto por outro ativo e não paga
+    // provento de emissor — na prática, cripto. Ação não "virou" outra ação
+    // por vontade do dono: isso é incorporação, e vem do motor de eventos.
     ...(target.valuationMode === 'QUANTITATIVE' && !target.supportsDividends
-      ? [{ type: 'STAKING' as const, label: 'Staking' }]
+      ? [
+          { type: 'SWAP' as const, label: 'Swap' },
+          { type: 'STAKING' as const, label: 'Staking' },
+        ]
       : []),
   ]
 
@@ -118,6 +133,13 @@ export function TransactionDialog({
       payload.unitPrice = values.unitPrice
       payload.fees = values.fees ?? ''
       payload.taxes = values.taxes ?? ''
+    } else if (type === 'SWAP') {
+      payload.quantity = values.quantity
+      payload.targetSymbol = values.targetSymbol
+      payload.targetName = values.targetName || undefined
+      payload.targetQuantity = values.targetQuantity
+      payload.grossAmount = values.grossAmount
+      payload.fees = values.fees ?? ''
     } else if (type === 'TRANSFER') {
       payload.quantity = values.quantity
       payload.targetWalletId = values.targetWalletId
@@ -172,13 +194,31 @@ export function TransactionDialog({
         {isTrade ? (
           <div className="grid gap-4 sm:grid-cols-2">
             {quantitative ? (
-              <Field label={target.quantityLabel ?? 'Quantidade'}>
-                <Input
-                  inputMode="decimal"
-                  value={values.quantity ?? ''}
-                  onChange={(e) => set('quantity', e.target.value)}
-                  placeholder="0,00"
-                />
+              <Field
+                label={target.quantityLabel ?? 'Quantidade'}
+                hint={type === 'SELL' ? `Você tem ${target.quantity}` : undefined}
+              >
+                <div className="flex items-center gap-2">
+                  <Input
+                    inputMode="decimal"
+                    value={values.quantity ?? ''}
+                    onChange={(e) => set('quantity', e.target.value)}
+                    placeholder="0,00"
+                  />
+
+                  {/* Zerar posição é a venda mais comum e a mais chata de
+                      digitar: oito casas decimais de cripto erradas num
+                      dígito deixam um resto fantasma na carteira. */}
+                  {type === 'SELL' ? (
+                    <button
+                      type="button"
+                      onClick={() => set('quantity', target.quantity)}
+                      className="shrink-0 rounded-md border border-line px-2.5 py-2 text-caption normal-case tracking-normal text-fg-subtle transition-colors duration-[180ms] hover:border-accent/40 hover:text-accent"
+                    >
+                      Tudo
+                    </button>
+                  ) : null}
+                </div>
               </Field>
             ) : null}
 
@@ -210,6 +250,76 @@ export function TransactionDialog({
                 />
               </Field>
             ) : null}
+          </div>
+        ) : null}
+
+        {type === 'SWAP' ? (
+          <div className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label={`${target.symbol} que saiu`} hint={`Você tem ${target.quantity}`}>
+                <div className="flex items-center gap-2">
+                  <Input
+                    inputMode="decimal"
+                    value={values.quantity ?? ''}
+                    onChange={(e) => set('quantity', e.target.value)}
+                    placeholder="0,00"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => set('quantity', target.quantity)}
+                    className="shrink-0 rounded-md border border-line px-2.5 py-2 text-caption normal-case tracking-normal text-fg-subtle transition-colors duration-[180ms] hover:border-accent/40 hover:text-accent"
+                  >
+                    Tudo
+                  </button>
+                </div>
+              </Field>
+
+              <Field label="Valor da operação" hint="Quanto valia a troca, em reais">
+                <Input
+                  inputMode="decimal"
+                  value={values.grossAmount ?? ''}
+                  onChange={(e) => set('grossAmount', e.target.value)}
+                  placeholder="0,00"
+                />
+              </Field>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Field label="Ativo recebido">
+                <Input
+                  value={values.targetSymbol ?? ''}
+                  onChange={(e) => set('targetSymbol', e.target.value.toUpperCase())}
+                  placeholder="SOL"
+                />
+              </Field>
+
+              <Field label="Quantidade recebida">
+                <Input
+                  inputMode="decimal"
+                  value={values.targetQuantity ?? ''}
+                  onChange={(e) => set('targetQuantity', e.target.value)}
+                  placeholder="0,00"
+                />
+              </Field>
+
+              <Field label="Taxa" hint="Da exchange">
+                <Input
+                  inputMode="decimal"
+                  value={values.fees ?? ''}
+                  onChange={(e) => set('fees', e.target.value)}
+                  placeholder="0,00"
+                />
+              </Field>
+            </div>
+
+            {/* O aviso é o ponto, não enfeite: muita gente trata swap como
+                transferência e descobre o fato gerador na declaração. */}
+            <p className="text-caption normal-case leading-relaxed tracking-normal text-fg-subtle">
+              A troca é uma <strong className="font-medium text-fg-muted">alienação</strong>: o
+              lucro ou prejuízo de {target.symbol} é realizado agora, contra o preço médio, e o
+              ativo recebido nasce com o custo de hoje. Diferente de transferência entre carteiras,
+              que não gera lucro. Os dois lançamentos ficam amarrados — apagar um apaga o outro.
+            </p>
           </div>
         ) : null}
 

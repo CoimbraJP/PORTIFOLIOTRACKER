@@ -130,6 +130,7 @@ export function ClassWorkspace({ initial }: { initial: ClassWorkspaceView }) {
       symbol: position.symbol,
       name: position.name,
       walletName: position.walletName,
+      quantity: position.quantity,
       valuationMode: position.valuationMode,
       supportsDividends: workspace.supportsDividends,
       quantityLabel: workspace.labels.quantity,

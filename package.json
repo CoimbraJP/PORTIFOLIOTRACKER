@@ -17,7 +17,8 @@
     "db:seed": "tsx src/db/seed/index.ts",
     "db:setup": "npm run db:push && npm run db:seed",
     "db:push:only": "drizzle-kit push",
-    "db:recompute": "tsx src/db/recompute.ts"
+    "db:recompute": "tsx src/db/recompute.ts",
+    "db:check": "tsx src/db/check.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.4",

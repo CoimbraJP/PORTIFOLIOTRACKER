@@ -4,10 +4,14 @@ import { randomUUID } from 'node:crypto'
 import { revalidatePath } from 'next/cache'
 import { and, eq, isNull } from 'drizzle-orm'
 import { divide, money } from '@/core/money/decimal'
+import { swapLegs } from '@/core/ledger/swap'
+import type { AssetClassSlug } from '@/core/types/portfolio'
 import { withRls } from '@/db/rls'
-import { position, transaction, valuation, wallet } from '@/db/schema'
+import { assetClass, instrument, position, transaction, valuation, wallet } from '@/db/schema'
 import { requireTenant } from '@/server/auth/session'
+import { findInCatalog } from '@/server/services/catalog-lookup'
 import { recomputePosition } from '@/server/services/recompute-position'
+import { resolvePosition } from '@/server/services/resolve-position'
 import { transactionSchema, type TransactionData } from '@/server/validation/transaction'
 
 export interface ActionResult {
@@ -58,6 +62,10 @@ export async function recordTransaction(raw: unknown): Promise<ActionResult> {
         case 'BUY':
         case 'SELL':
           await recordTrade(tx, context.tenantId, origem.id, input, occurredAt)
+          break
+
+        case 'SWAP':
+          await recordSwap(tx, context.tenantId, origem, input, occurredAt)
           break
 
         case 'TRANSFER':
@@ -128,6 +136,124 @@ async function recordTrade(
     idempotencyKey: `manual:${randomUUID()}`,
     notes: input.notes ?? null,
   })
+}
+
+/**
+ * Swap: venda do que saiu, compra do que entrou, no mesmo grupo.
+ *
+ * As duas pernas são SELL e BUY de verdade, e não transferência, porque a
+ * troca é ALIENAÇÃO: ela realiza lucro contra o preço médio da origem e o
+ * ativo recebido nasce com o custo de hoje. Ver `core/ledger/swap.ts` para o
+ * porquê e para a conta.
+ *
+ * Compartilham o `transfer_group_id` para que apagar uma perna leve a outra
+ * junto — meio swap gravado deixaria as duas posições erradas. O nome da
+ * coluna fala de transferência porque ela nasceu para isso; o que ela faz é
+ * amarrar duas pernas do mesmo evento, e é disso que o swap precisa.
+ */
+async function recordSwap(
+  tx: Tx,
+  tenantId: string,
+  origem: { id: string; walletId: string; instrumentId: string; quantity: string },
+  input: Extract<TransactionData, { type: 'SWAP' }>,
+  occurredAt: Date,
+) {
+  const quantidadeSaida = money(input.quantity)
+  const disponivel = money(origem.quantity)
+
+  if (quantidadeSaida.greaterThan(disponivel)) {
+    throw new Error(`Quantidade maior que a disponível (${disponivel.toString()}).`)
+  }
+
+  // A classe sai do banco, não do cliente: ela decide se o ticker vai ao
+  // catálogo e com que moeda o instrumento nasce.
+  const [classe] = await tx
+    .select({ slug: assetClass.slug })
+    .from(wallet)
+    .innerJoin(assetClass, eq(wallet.assetClassId, assetClass.id))
+    .where(eq(wallet.id, origem.walletId))
+    .limit(1)
+
+  if (!classe) throw new Error('Não encontrei a classe da carteira de origem.')
+
+  const slug = classe.slug as AssetClassSlug
+  const symbol = input.targetSymbol.trim().toUpperCase()
+
+  const [instrumentoAtual] = await tx
+    .select({ symbol: instrument.symbol })
+    .from(instrument)
+    .where(eq(instrument.id, origem.instrumentId))
+    .limit(1)
+
+  if (instrumentoAtual?.symbol.toUpperCase() === symbol) {
+    throw new Error('O ativo recebido é o mesmo que saiu. Um swap troca dois ativos diferentes.')
+  }
+
+  const { positionId: destinoId } = await resolvePosition(
+    tx,
+    tenantId,
+    {
+      classSlug: slug,
+      // MESMA carteira: swap acontece dentro da exchange.
+      walletId: origem.walletId,
+      symbol,
+      name: input.targetName,
+      openedAt: input.occurredAt,
+    },
+    await findInCatalog(slug, symbol),
+  )
+
+  const fees = money(input.fees ?? 0)
+  const legs = swapLegs({
+    quantityOut: quantidadeSaida,
+    quantityIn: money(input.targetQuantity),
+    grossAmount: money(input.grossAmount),
+    fees,
+  })
+
+  const group = randomUUID()
+  const nota = input.notes ?? `Swap por ${symbol}`
+
+  const comum = {
+    tenantId,
+    occurredAt,
+    currency: 'BRL',
+    fxRate: '1',
+    source: 'MANUAL' as const,
+    transferGroupId: group,
+  }
+
+  const saidaBruta = quantidadeSaida.times(legs.unitPriceOut)
+  const entradaQuantidade = money(input.targetQuantity)
+
+  await tx.insert(transaction).values([
+    {
+      ...comum,
+      positionId: origem.id,
+      type: 'SELL',
+      quantity: quantidadeSaida.toFixed(10),
+      unitPrice: legs.unitPriceOut.toFixed(10),
+      grossAmount: saidaBruta.toFixed(10),
+      // A taxa entra SÓ aqui. Na compra ela já está descontada do custo.
+      fees: fees.toFixed(10),
+      netAmount: saidaBruta.minus(fees).toFixed(10),
+      idempotencyKey: `swap:${group}:out`,
+      notes: nota,
+    },
+    {
+      ...comum,
+      positionId: destinoId,
+      type: 'BUY',
+      quantity: entradaQuantidade.toFixed(10),
+      unitPrice: legs.unitPriceIn.toFixed(10),
+      grossAmount: legs.costIn.toFixed(10),
+      netAmount: legs.costIn.toFixed(10),
+      idempotencyKey: `swap:${group}:in`,
+      notes: nota,
+    },
+  ])
+
+  await recomputePosition(tx, destinoId)
 }
 
 /**
