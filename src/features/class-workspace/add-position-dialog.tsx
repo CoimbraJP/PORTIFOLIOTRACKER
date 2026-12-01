@@ -20,13 +20,6 @@ export interface AddPositionDialogProps {
   workspace: ClassWorkspaceView
   onSubmit: (draft: NewPositionInput) => void
   pending: boolean
-  /**
-   * `true` quando o clique que abriu o diálogo foi especificamente em "Criar
-   * {carteira}" (ver `ScopeRail`) — o formulário já nasce na opção de criar,
-   * em vez de pousar na primeira carteira existente e obrigar quem clicou ali
-   * a trocar de opção sozinho.
-   */
-  startWithNewWallet?: boolean
 }
 
 /**
@@ -42,7 +35,6 @@ export function AddPositionDialog({
   workspace,
   onSubmit,
   pending,
-  startWithNewWallet = false,
 }: AddPositionDialogProps) {
   const { labels, walletTerm, assetTerm } = workspace
   const isQuantitative = labels.quantity !== null
@@ -50,12 +42,13 @@ export function AddPositionDialog({
   const [walletId, setWalletId] = useState(workspace.walletOptions[0]?.id ?? NEW_WALLET)
 
   // O diálogo não desmonta ao fechar (só o `Dialog` esconde o conteúdo), então
-  // o `useState` acima só roda uma vez — sem isto, abrir de novo pelo botão
-  // "Criar carteira" repetiria o walletId da última vez que o forms abriu.
+  // o `useState` acima só roda uma vez — sem isto, a segunda abertura herda a
+  // carteira escolhida na primeira, inclusive uma que acabou de ser criada
+  // aqui dentro e já não é mais a opção natural.
   useEffect(() => {
     if (!open) return
-    setWalletId(startWithNewWallet ? NEW_WALLET : (workspace.walletOptions[0]?.id ?? NEW_WALLET))
-  }, [open, startWithNewWallet, workspace.walletOptions])
+    setWalletId(workspace.walletOptions[0]?.id ?? NEW_WALLET)
+  }, [open, workspace.walletOptions])
   const [newWalletName, setNewWalletName] = useState('')
   const [symbol, setSymbol] = useState('')
   const [name, setName] = useState('')

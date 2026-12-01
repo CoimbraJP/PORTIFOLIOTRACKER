@@ -4,7 +4,7 @@ import { useMemo, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { AnimatePresence, motion } from 'motion/react'
-import { ArrowLeft, Download, MoreHorizontal, Plus } from 'lucide-react'
+import { ArrowLeft, Download, MoreHorizontal, Pencil, Plus } from 'lucide-react'
 import { AreaChartGlow } from '@/components/charts/area-chart-glow'
 import { DonutAllocation } from '@/components/charts/donut-allocation'
 import { ProfitLine } from '@/components/charts/profit-line'
@@ -32,6 +32,7 @@ import type { PositionView } from '@/core/view/portfolio-view'
 import { AddPositionDialog } from './add-position-dialog'
 import { AssetTable } from './asset-table'
 import { ScopeRail } from './scope-rail'
+import { WalletDialog, type WalletAlvo } from './wallet-dialog'
 import { WalletSection } from './wallet-section'
 
 type Tab = 'assets' | 'wallets'
@@ -57,10 +58,14 @@ export function ClassWorkspace({ initial }: { initial: ClassWorkspaceView }) {
   const router = useRouter()
   const [scopeId, setScopeId] = useState(OVERVIEW_SCOPE)
   const [dialogOpen, setDialogOpen] = useState(false)
-  // Só true quando o clique foi especificamente em "Criar carteira" — o
-  // formulário nasce apontando pra criação, em vez de pousar na primeira
-  // carteira existente e obrigar quem clicou ali a trocar de opção sozinho.
-  const [startWithNewWallet, setStartWithNewWallet] = useState(false)
+  /**
+   * Carteira sendo criada ou renomeada.
+   *
+   * Alvo preenchido renomeia; vazio cria. Um estado só porque é um diálogo só
+   * — ver `WalletDialog`.
+   */
+  const [walletAlvo, setWalletAlvo] = useState<WalletAlvo | null>(null)
+  const [walletDialogOpen, setWalletDialogOpen] = useState(false)
   const [transactionTarget, setTransactionTarget] = useState<TransactionTarget | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>('assets')
@@ -259,6 +264,27 @@ export function ClassWorkspace({ initial }: { initial: ClassWorkspaceView }) {
                   <span className="text-[1.375rem] font-semibold tracking-[-0.02em] text-fg-muted">
                     {scope.label}
                   </span>
+
+                  {/* Renomear mora aqui, e não na lista lateral, por dois
+                      motivos: o item da lista já é um botão (botão dentro de
+                      botão é HTML inválido), e quem quer renomear acabou de
+                      selecionar a carteira — está olhando para este título. */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWalletAlvo({
+                        id: scope.id,
+                        name: scope.label,
+                        kind: scope.kind ?? 'OTHER',
+                      })
+                      setWalletDialogOpen(true)
+                    }}
+                    aria-label={`Renomear ${scope.label}`}
+                    title={`Renomear ${workspace.walletTerm.one.toLowerCase()}`}
+                    className="rounded-md border border-line p-1.5 text-fg-subtle transition-colors duration-[180ms] hover:border-accent/40 hover:text-accent"
+                  >
+                    <Pencil size={13} strokeWidth={2} />
+                  </button>
                 </>
               )}
 
@@ -314,8 +340,11 @@ export function ClassWorkspace({ initial }: { initial: ClassWorkspaceView }) {
           activeId={scope.id}
           onSelect={setScopeId}
           onAdd={() => {
-            setStartWithNewWallet(true)
-            setDialogOpen(true)
+            // Agora abre o diálogo de CARTEIRA, não o de ativo. Carteira vazia
+            // é estado legítimo, e a ação dedicada já existia no servidor
+            // esperando por isto.
+            setWalletAlvo(null)
+            setWalletDialogOpen(true)
           }}
         />
 
@@ -497,10 +526,7 @@ export function ClassWorkspace({ initial }: { initial: ClassWorkspaceView }) {
                 <WalletSection
                   workspace={workspace}
                   wallets={filtered.wallets}
-                  onAdd={() => {
-                    setStartWithNewWallet(false)
-                    setDialogOpen(true)
-                  }}
+                  onAdd={() => setDialogOpen(true)}
                   onTransact={openTransaction}
                 />
               ) : (
@@ -510,10 +536,7 @@ export function ClassWorkspace({ initial }: { initial: ClassWorkspaceView }) {
                   wallets={filtered.wallets}
                   query={query}
                   showWalletBreakdown={isOverview}
-                  onAdd={() => {
-                    setStartWithNewWallet(false)
-                    setDialogOpen(true)
-                  }}
+                  onAdd={() => setDialogOpen(true)}
                   onTransact={openTransaction}
                   onRemove={handleRemove}
                 />
@@ -529,7 +552,14 @@ export function ClassWorkspace({ initial }: { initial: ClassWorkspaceView }) {
         workspace={workspace}
         onSubmit={handleAdd}
         pending={pending}
-        startWithNewWallet={startWithNewWallet}
+      />
+
+      <WalletDialog
+        open={walletDialogOpen}
+        onClose={() => setWalletDialogOpen(false)}
+        classSlug={workspace.slug}
+        walletTerm={workspace.walletTerm.one}
+        alvo={walletAlvo}
       />
 
       <TransactionDialog
